@@ -11,38 +11,39 @@ class ServerSocket : public Socket
 {
 private:
     vector<WSAPOLLFD> m_wsafd;
-	vector<SOCKET> m_clients;
+    vector<SOCKET> m_clients;
     unordered_map<SOCKET, string> m_read_buffers;
-
     shared_ptr<WriteLog> m_logger;
+    bool m_running = true;
 
 public:
-	ServerSocket(const string& port, const string& ip = "") : m_logger(make_shared<WriteLog>("server.txt"))
+    ServerSocket(const string& port, const string& ip = "", const string& logPath = "server.txt")
+        : m_logger(make_shared<WriteLog>(logPath))  
     {
         m_logger->startWriteThread();
 
-        try 
+        try
         {
             Addrinfo addrinfo(ip, port, true);
             m_socket = createAndBind(addrinfo);
 
-            if (m_socket != INVALID_SOCKET) 
+            if (m_socket != INVALID_SOCKET)
             {
                 m_ip = ip.empty() ? "0.0.0.0" : ip;
                 m_port = port;
-                m_isConnected = true; 
+                m_isConnected = true;
 
                 u_long mode = 1;
                 ioctlsocket(m_socket, FIONBIO, &mode);
 
-                if (listen(m_socket, SOMAXCONN) == SOCKET_ERROR) 
+                if (listen(m_socket, SOMAXCONN) == SOCKET_ERROR)
                 {
                     throw runtime_error("Ошибка прослушивания сокета");
                 }
 
                 WSAPOLLFD fd;
                 fd.fd = m_socket;
-                fd.events = POLLIN;
+                fd.events = POLLRDNORM;
                 fd.revents = 0;
                 m_wsafd.push_back(fd);
 
@@ -51,13 +52,15 @@ public:
                 m_logger->Log(msg);
             }
         }
-        catch (const exception& e) 
+        catch (const exception& e)
         {
             cerr << "Ошибка: " << e.what() << '\n';
             m_socket = INVALID_SOCKET;
             m_isConnected = false;
         }
     }
+
+    void stop() { m_running = false; }
 
 	SOCKET createAndBind(Addrinfo& addrinfo)
 	{
@@ -103,7 +106,7 @@ public:
             fd.revents = 0;
             m_wsafd.push_back(fd);
 
-            string msg = "Новый клиент подключился. Всего кдиентов: " + to_string(m_clients.size());
+            string msg = "Новый клиент подключился. Всего клиентов: " + to_string(m_clients.size());
             cout << msg << '\n';
             m_logger->Log(msg);
         }
@@ -187,7 +190,7 @@ public:
 
         string msg = "Клиент " + to_string(sock) + " удалён. Осталось: " + to_string(m_clients.size());
         cout << msg << '\n';
-        m_logger->Log("msg");
+        m_logger->Log(msg);
     }
 
     void run()
@@ -201,7 +204,7 @@ public:
         cout << "Сервер запущен. Сервер ждёт подключений" << '\n';
         m_logger->Log("Сервер запущен");
 
-        while (true)
+        while (m_running)
         {
             int result = WSAPoll(m_wsafd.data(),
                 static_cast<ULONG>(m_wsafd.size()),
@@ -210,6 +213,7 @@ public:
             if (result == SOCKET_ERROR)
             {
                 m_logger->Log("Ошибка");
+                m_logger->stopWriteThread();
                 break;
             }
 
@@ -249,8 +253,6 @@ public:
             }
         }
     }
-
-    const vector<SOCKET>& getClients() const { return m_clients; }
 
     ~ServerSocket()
     {

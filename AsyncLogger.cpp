@@ -3,28 +3,31 @@
 #include <condition_variable>
 #include <mutex>
 #include <iostream>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
 #include "WriteLog.h"
+#include "ServerSocket.h"
 using namespace std;
 
 int main()
 {
-    WriteLog wrt("out.txt");
+    WSADATA wsadata;
+    if (WSAStartup(MAKEWORD(2, 2), &wsadata) != 0)
+    {
+        cerr << "Ошибка инициализации Winsock" << '\n';
+        return 1;
+    }
 
-    wrt.startWriteThread();
-    thread writer(&WriteLog::WriteThread, &wrt);
+    string logPath = "C:\\Users\\Юлай\\source\\repos\\AsyncLogger\\AsyncLogger\\server.txt";
 
-    thread client1(&WriteLog::Log, &wrt, "message1");
-    thread client2(&WriteLog::Log, &wrt, "message2");
-    thread client3(&WriteLog::Log, &wrt, "message3");
-    thread client4(&WriteLog::Log, &wrt, "message4");
+    {
+        ServerSocket master_socket("8080", "127.0.0.1", logPath);
+        master_socket.run();
+    }
 
+    cin.get();
 
-    client1.join();
-    client2.join();
-    client3.join();
-    client4.join();
-
-    wrt.stopWriteThread();
-    writer.join();
+    WSACleanup();
+    return 0;
 }
-
