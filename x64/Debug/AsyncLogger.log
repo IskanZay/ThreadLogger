@@ -1,14 +1,4 @@
-﻿  Addrinfo.cpp
-  AsyncLogger.cpp
-C:\Users\Юлай\source\repos\AsyncLogger\AsyncLogger\ServerSocket.h(161,57): warning C4267: аргумент: преобразование из "size_t" в "int"; возможна потеря данных
-  (компиляция исходного файла "AsyncLogger.cpp")
-  
-  Polling.cpp
+﻿  AsyncLogger.cpp
   ServerSocket.cpp
-C:\Users\Юлай\source\repos\AsyncLogger\AsyncLogger\ServerSocket.h(161,57): warning C4267: аргумент: преобразование из "size_t" в "int"; возможна потеря данных
-  (компиляция исходного файла "ServerSocket.cpp")
-  
-  Socket.cpp
-  WriteLog.cpp
   Создание кода...
   AsyncLogger.vcxproj -> C:\Users\Юлай\source\repos\AsyncLogger\x64\Debug\AsyncLogger.exe

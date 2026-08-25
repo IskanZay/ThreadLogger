@@ -19,7 +19,9 @@ int main()
         return 1;
     }
 
-    string logPath = "C:\\Users\\Юлай\\source\\repos\\AsyncLogger\\AsyncLogger\\server.txt";
+    string logPath;
+    cout << "Введите путь: ";
+    cin >> logPath;
 
     {
         ServerSocket master_socket("8080", "127.0.0.1", logPath);

@@ -6,15 +6,18 @@
 
 #include "Socket.h"
 #include "WriteLog.h"
+using namespace std;
 
 class ServerSocket : public Socket
 {
 private:
     vector<WSAPOLLFD> m_wsafd;
     vector<SOCKET> m_clients;
-    unordered_map<SOCKET, string> m_read_buffers;
+    unordered_map<SOCKET, vector<char>> m_read_buffers;
     shared_ptr<WriteLog> m_logger;
     bool m_running = true;
+
+    static constexpr uint32_t MAX_MESSAGE_SIZE = 16 * 1024 * 1024;
 
 public:
     ServerSocket(const string& port, const string& ip = "", const string& logPath = "server.txt")
@@ -58,6 +61,13 @@ public:
             m_socket = INVALID_SOCKET;
             m_isConnected = false;
         }
+    }
+
+    inline uint32_t readUint32FromBuffer(vector<char>& buf, size_t offset)
+    {
+        uint32_t value;
+        memcpy(&value, buf.data() + offset, sizeof(value));
+        return ntohl(value);
     }
 
     void stop() { m_running = false; }
@@ -123,12 +133,17 @@ public:
         {
             buffer[bytes] = '\0';
 
-            m_read_buffers[sock] += buffer;
+            m_read_buffers[sock].insert(m_read_buffers[sock].end(), buffer, buffer + bytes);
 
-            string logMsg = "Полчуенные данные : " + to_string(sock) + ": " + buffer;
-            m_logger->Log(logMsg);
-
-            processMessages(sock);
+            try
+            {
+                processMessages(sock);
+            }
+            catch (const exception& e)
+            {
+                m_logger->Log("Ошибка от клиента " + to_string(sock) + ": " + e.what());
+                removeClient(sock); 
+            }
         }
         else if (bytes == 0)
         {
@@ -149,25 +164,73 @@ public:
 
     void processMessages(SOCKET sock)
     {
-        string& buffer = m_read_buffers[sock];
-        size_t pos;
+        auto& buf = m_read_buffers[sock];
 
-        while ((pos = buffer.find('\n')) != string::npos)
+        while (true)
         {
-            string message = buffer.substr(0, pos);
-            buffer.erase(0, pos + 1);
+            if (buf.size() < 8)
+            {
+                break;
+            }
 
-            string response = "Эхо сообщение: " + message + "\n";
-            send(sock, response.c_str(), response.length(), 0);
+            uint32_t start_marker = readUint32FromBuffer(buf, 0);
+            if (start_marker != 0xFEEDFACE)
+            {
+                throw runtime_error("Неверный начальный маркер");
+            }
 
-            m_logger->Log("Ответ " + to_string(sock) + ": " + message);
+            uint32_t data_size = readUint32FromBuffer(buf, 4);
+            if (data_size > MAX_MESSAGE_SIZE)
+            {
+                throw runtime_error("Лимит размера сообщения превышен");
+            }
+
+            size_t totalMessageSize = 8 + data_size + 4;
+            if (buf.size() < totalMessageSize)
+            {
+                break; 
+            }
+
+            uint32_t end_marker = readUint32FromBuffer(buf, 8 + data_size);
+            if (end_marker != 0xDEADBEEF)
+            {
+                throw runtime_error("Неверный конечный маркер");
+            }
+
+            vector<char> messageData(buf.begin() + 8, buf.begin() + 8 + data_size);
+
+            handleBusinessLogic(sock, messageData);
+
+            buf.erase(buf.begin(), buf.begin() + totalMessageSize);
         }
+    }
 
-        if (buffer.size() > 1024 * 1024) 
-        {
-            m_logger->Log("Ошибка переполнения буфера");
-            removeClient(sock);
-        }
+    void handleBusinessLogic(SOCKET sock, vector<char>& requestData)
+    {
+        string text_data(requestData.begin(), requestData.end());
+        m_logger->Log("Получено сообщение от " + to_string(sock) + ": " + text_data);
+
+        string response_text = "Эхо сообщение: " + text_data + "\n";
+        vector<char> response_data(response_text.begin(), response_text.end());
+
+        sendMessageBinary(sock, response_data);
+    }
+
+    void sendMessageBinary(SOCKET sock, vector<char>& data)
+    {
+        vector<char> out_buffer;
+        out_buffer.reserve(4 + 4 + data.size() + 4);
+
+        uint32_t start_marker = htonl(0xFEEDFACE);
+        uint32_t size = htonl(static_cast<uint32_t>(data.size()));
+        uint32_t end_marker = htonl(0xDEADBEEF);
+
+        out_buffer.insert(out_buffer.end(), reinterpret_cast<char*>(&start_marker), reinterpret_cast<char*>(&start_marker) + 4);
+        out_buffer.insert(out_buffer.end(), reinterpret_cast<char*>(&size), reinterpret_cast<char*>(&size) + 4);
+        out_buffer.insert(out_buffer.end(), data.begin(), data.end());
+        out_buffer.insert(out_buffer.end(), reinterpret_cast<char*>(&end_marker), reinterpret_cast<char*>(&end_marker) + 4);
+
+        send(sock, out_buffer.data(), static_cast<int>(out_buffer.size()), 0);
     }
 
     void removeClient(SOCKET sock)
@@ -197,30 +260,24 @@ public:
     {
         if (m_socket == INVALID_SOCKET)
         {
-            m_logger->Log("Ошибка");
+            m_logger->Log("Ошибка: сокет не инициализирован");
             return;
         }
 
-        cout << "Сервер запущен. Сервер ждёт подключений" << '\n';
+        cout << "Сервер запущен. Ожидание подключений\n";
         m_logger->Log("Сервер запущен");
 
         while (m_running)
         {
-            int result = WSAPoll(m_wsafd.data(),
-                static_cast<ULONG>(m_wsafd.size()),
-                1000);
+            int result = WSAPoll(m_wsafd.data(), static_cast<ULONG>(m_wsafd.size()), 1000);
 
             if (result == SOCKET_ERROR)
             {
-                m_logger->Log("Ошибка");
-                m_logger->stopWriteThread();
+                m_logger->Log("Ошибка WSAPoll");
                 break;
             }
 
-            if (result == 0)
-            {
-                continue;
-            }
+            if (result == 0) continue; 
 
             for (size_t i = 0; i < m_wsafd.size(); i++)
             {
@@ -231,16 +288,10 @@ public:
 
                 if (revents & (POLLERR | POLLHUP | POLLNVAL))
                 {
-                    string msg = "Ошибка сокета: " + to_string(sock);
-                    cout << msg << '\n';
-                    m_logger->Log("Ошибка: " + msg);
-                    if (sock != m_socket)
-                    {
-                        removeClient(sock);
-                    }
+                    m_logger->Log("Ошибка сокета " + to_string(sock));
+                    if (sock != m_socket) removeClient(sock);
                     continue;
                 }
-
 
                 if (sock == m_socket && (revents & POLLRDNORM))
                 {
